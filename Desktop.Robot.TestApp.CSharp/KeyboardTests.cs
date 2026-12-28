@@ -255,6 +255,31 @@ public class KeyboardTests
     [Fact]
     public Task QuestionMark() => RunTextboxTestAsync("?", robot => robot.CombineKeys(Key.Shift, Key.Slash));
 
+    // Holding Shift must apply exactly Shift: on Linux Key.Shift used to also press Super
+    // (its flags value had the Mod4 bit set), and on macOS every key down was forced to
+    // carry Command, so this arrived as Cmd+A. Neither changed the typed text under a
+    // bare window manager, which is why the text-only tests above didn't catch it.
+    [Fact]
+    public Task ShiftCombinationAppliesOnlyShift() => RunKeyboardTestAsync(async tb =>
+    {
+        var keyDownA = EventObservables.ToObservable<KeyEventArgs>(
+                h => _window.KeyDown += h, h => _window.KeyDown -= h)
+            .Where(e => e.Key == AKey.A);
+        var @event = await UITestHelpers.AttemptUIActionAsync(keyDownA, () =>
+        {
+            new Robot().CombineKeys(Key.Shift, Key.A);
+            return Task.CompletedTask;
+        });
+
+        Assert.True(@event.HasValue, "Shift+A should make a keydown event for A");
+        Assert.Equal(KeyModifiers.Shift, @event.Value.KeyModifiers);
+    });
+
+    // Characters that need Shift on the current layout (a US layout on the CI runners).
+    [WindowsOnlyFact("KeyPress(char) only presses Shift for uppercase letters on Linux and not at all on macOS yet - see docs/keyboard-layout.md")]
+    public Task TypesCharactersThatNeedShift() =>
+        RunTextboxTestAsync("A?\"!(", robot => robot.Type("A?\"!("));
+
     // Todo: Test more testable sets of keycodes
 
     // Don't test all keycodes, a bunch are broken anyway and many have different

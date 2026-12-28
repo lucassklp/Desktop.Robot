@@ -157,9 +157,10 @@ public class MouseTests
 
             // Compare the OS's own event timestamps (ms), not the time each event reached
             // the UI thread: on a slow runner the press can be dispatched late, which made
-            // the delay look shorter than it was. Allow a few ms for timestamp granularity.
+            // the delay look shorter than it was. Windows stamps input messages in ~15.6ms
+            // timer ticks, so allow up to one tick (plus a little) of granularity.
             var observedDelay = TimeSpan.FromMilliseconds(whenReleased.Timestamp - whenPressed.Timestamp);
-            Assert.True(observedDelay >= delayBeforeRelease - TimeSpan.FromMilliseconds(5), "Should wait before releasing");
+            Assert.True(observedDelay >= delayBeforeRelease - TimeSpan.FromMilliseconds(20), "Should wait before releasing");
             Assert.True(observedDelay < delayBeforeRelease * 1.5, "Should not have that much overhead time");
         });
     }

@@ -97,23 +97,41 @@ extern "C" {
         keyUp(ch);
     }
 
-    void sendCommandDown(short input){
-        CGKeyCode inputKeyCode = input;
+    // Modifiers currently held down through this library. A synthetic key event
+    // doesn't inherit modifier state from earlier synthetic modifier presses, so each
+    // event carries these flags explicitly. (This used to force Command onto every key
+    // down instead, so KeyPress(Key.A) was Cmd+A and CombineKeys(Shift, X) was Cmd+X.)
+    static CGEventFlags heldModifiers = 0;
+
+    static CGEventFlags modifierFlagForKeyCode(CGKeyCode code){
+        switch (code) {
+            case 0x37: case 0x36: return kCGEventFlagMaskCommand;   // kVK_Command, kVK_RightCommand
+            case 0x38: case 0x3C: return kCGEventFlagMaskShift;     // kVK_Shift, kVK_RightShift
+            case 0x3A: case 0x3D: return kCGEventFlagMaskAlternate; // kVK_Option, kVK_RightOption
+            case 0x3B: case 0x3E: return kCGEventFlagMaskControl;   // kVK_Control, kVK_RightControl
+            case 0x3F:            return kCGEventFlagMaskSecondaryFn; // kVK_Function
+            default:              return 0;
+        }
+    }
+
+    static void postKeyCode(CGKeyCode code, bool down){
+        CGEventFlags flag = modifierFlagForKeyCode(code);
+        if (flag) heldModifiers = down ? (heldModifiers | flag) : (heldModifiers & ~flag);
+
         CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-        CGEventRef saveCommandDown = CGEventCreateKeyboardEvent(source, inputKeyCode, true);
-        CGEventSetFlags(saveCommandDown, kCGEventFlagMaskCommand);
-        CGEventPost(kCGAnnotatedSessionEventTap, saveCommandDown);
-        CFRelease(saveCommandDown);
+        CGEventRef event = CGEventCreateKeyboardEvent(source, code, down);
+        CGEventSetFlags(event, heldModifiers);
+        CGEventPost(kCGAnnotatedSessionEventTap, event);
+        CFRelease(event);
         CFRelease(source);
     }
 
+    void sendCommandDown(short input){
+        postKeyCode((CGKeyCode)input, true);
+    }
+
     void sendCommandUp(short input){
-        CGKeyCode inputKeyCode = input;
-        CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-        CGEventRef saveCommandUp = CGEventCreateKeyboardEvent(source, inputKeyCode, false);
-        CGEventPost(kCGAnnotatedSessionEventTap, saveCommandUp);
-        CFRelease(saveCommandUp);
-        CFRelease(source);
+        postKeyCode((CGKeyCode)input, false);
     }
 
     void sendCommand(short input){

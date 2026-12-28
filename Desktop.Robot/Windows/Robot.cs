@@ -26,8 +26,7 @@ namespace Desktop.Robot.Windows
 		public override void KeyDown(char key)
 		{
 			ApplyAutoDelay();
-			var keycode = (byte)VkKeyScan(key);
-			keybd_event(keycode, 0, 0, 0);
+			CharDown(key);
 		}
 
 		public override void KeyPress(Key key)
@@ -43,9 +42,8 @@ namespace Desktop.Robot.Windows
 		public override void KeyPress(char key)
 		{
 			ApplyAutoDelay();
-			var keycode = (byte)VkKeyScan(key);
-			keybd_event(keycode, 0, 0, 0);
-			keybd_event(keycode, 0, 2, 0);
+			CharDown(key);
+			CharUp(key);
 		}
 
 		public override void KeyUp(Key key)
@@ -60,8 +58,52 @@ namespace Desktop.Robot.Windows
 		public override void KeyUp(char key)
 		{
 			ApplyAutoDelay();
-			var keycode = (byte)VkKeyScan(key);
-			keybd_event(keycode, 0, 2, 0);
+			CharUp(key);
+		}
+
+		// VkKeyScan packs the virtual key in the low byte and, in the high byte, the
+		// modifiers the current layout needs to produce the character (1 = Shift,
+		// 2 = Ctrl, 4 = Alt; Ctrl+Alt is how Windows expresses AltGr). Ignoring the high
+		// byte typed '?' as '/', 'A' as 'a' and '"' as '\'' on a US layout.
+		private static readonly (int Bit, byte Vk)[] CharModifiers =
+		{
+			(1, 0x10), // VK_SHIFT
+			(2, 0x11), // VK_CONTROL
+			(4, 0x12), // VK_MENU (Alt)
+		};
+
+		private const int KEYEVENTF_KEYUP = 2;
+
+		// -1 means no key on the current layout produces this character. Sending its
+		// low byte (0xFF) would press a bogus key, so nothing is sent; typing such
+		// characters needs KEYEVENTF_UNICODE (see docs/keyboard-layout.md).
+		private static bool TryGetCharKey(char key, out byte vk, out int modifiers)
+		{
+			var result = VkKeyScan(key);
+			vk = (byte)(result & 0xFF);
+			modifiers = (result >> 8) & 0xFF;
+			return result != -1;
+		}
+
+		private static void CharDown(char key)
+		{
+			if (!TryGetCharKey(key, out var vk, out var modifiers)) return;
+			foreach (var (bit, modifierVk) in CharModifiers)
+			{
+				if ((modifiers & bit) != 0) keybd_event(modifierVk, 0, 0, 0);
+			}
+			keybd_event(vk, 0, 0, 0);
+		}
+
+		private static void CharUp(char key)
+		{
+			if (!TryGetCharKey(key, out var vk, out var modifiers)) return;
+			keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+			for (var i = CharModifiers.Length - 1; i >= 0; i--)
+			{
+				var (bit, modifierVk) = CharModifiers[i];
+				if ((modifiers & bit) != 0) keybd_event(modifierVk, 0, KEYEVENTF_KEYUP, 0);
+			}
 		}
 
 		public override void MouseMove(int x, int y)
@@ -125,7 +167,7 @@ namespace Desktop.Robot.Windows
 		[DllImport("user32.dll", SetLastError = true)]
 		static extern void keybd_event(byte bVk, byte bScan, int dwFlags, int dwExtraInfo);
 
-		[DllImport("user32.dll")]
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 		private static extern short VkKeyScan(char ch);
 
 		[DllImport("user32.dll", SetLastError = true)]
