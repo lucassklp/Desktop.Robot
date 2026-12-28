@@ -28,7 +28,6 @@ type MainWindow() as this =
             this.Closing.Add(fun _ -> Async.CancelDefaultToken()) // stop tests running if app is closing
             this.Closing.Add(fun _ -> cts.Cancel()) // stop tests running if app is closing
             Expect.defaultDiffPrinter <- Diff.colourisedDiff
-            let config = { defaultConfig with runInParallel = false }
             let tests = testSequenced <| testList "Desktop.Robot test app" [
                 MouseTests.tests this
                 KeyboardTests.tests this
@@ -37,7 +36,7 @@ type MainWindow() as this =
 
             let runTestsAsync = async {
                 // do in async block in threadpool so that test runner doesn't interfere with gui message loop
-                let testResultExitCode = runTests config tests
+                let testResultExitCode = runTestsWithCLIArgs [ Sequenced ] [||] tests
                 do! Async.SwitchToContext uiContext // switch back to ui context to show results
                 if testResultExitCode = 0 then
                     this.Background <- Brushes.LimeGreen

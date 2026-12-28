@@ -1,0 +1,260 @@
+using System.Reactive.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Desktop.Robot;
+using Desktop.Robot.Clicks;
+using Desktop.Robot.Extensions;
+using RobotTestApp.Testing;
+using Xunit;
+using DrawingPoint = System.Drawing.Point;
+
+namespace RobotTestApp;
+
+public enum MouseButton
+{
+    LeftButton,
+    MiddleButton,
+    RightButton,
+}
+
+public sealed record MouseButtonsState(
+    bool IsLeftButtonPressed,
+    bool IsMiddleButtonPressed,
+    bool IsRightButtonPressed);
+
+[Collection(AvaloniaTestCollection.Name)]
+[TestCaseOrderer(TestPriorityOrderer.TypeName, TestPriorityOrderer.AssemblyName)]
+public class MouseTests
+{
+    private readonly Window _window;
+
+    public MouseTests(AvaloniaFixture fixture) => _window = fixture.Window;
+
+    private static readonly MouseButtonsState NoMouseButtonsPressed = new(false, false, false);
+
+    private static MouseButtonsState GetMouseButtonsState(PointerPointProperties properties) => new(
+        properties.IsLeftButtonPressed,
+        properties.IsMiddleButtonPressed,
+        properties.IsRightButtonPressed);
+
+    private static MouseButtonsState SingleMouseButtonPressed(MouseButton mouseButton) => new(
+        mouseButton == MouseButton.LeftButton,
+        mouseButton == MouseButton.MiddleButton,
+        mouseButton == MouseButton.RightButton);
+
+    private static IClick ClickFor(MouseButton mouseButton, int? delay = null) => mouseButton switch
+    {
+        MouseButton.LeftButton => delay is { } d ? Mouse.LeftButton(d) : Mouse.LeftButton(),
+        MouseButton.MiddleButton => delay is { } d2 ? Mouse.MiddleButton(d2) : Mouse.MiddleButton(),
+        MouseButton.RightButton => delay is { } d3 ? Mouse.RightButton(d3) : Mouse.RightButton(),
+        _ => throw new ArgumentOutOfRangeException(nameof(mouseButton)),
+    };
+
+    private static PixelPoint ToPixelPoint(Point p) => new((int)p.X, (int)p.Y);
+    private static DrawingPoint ToDrawingPoint(PixelPoint p) => new(p.X, p.Y);
+    private DrawingPoint ToScreenPoint(Point p)
+    {
+        var sp = _window.PointToScreen(p);
+        return new DrawingPoint(sp.X, sp.Y);
+    }
+
+    // For these mouse tests, it's important they run in order: the earlier ones (like
+    // clicking) assume the mouse is already positioned over the window from a previous test.
+
+    [Fact]
+    [TestPriority(0)]
+    public async Task CanClick()
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var btn = new Button { Content = "Can left click?" };
+            _window.Content = btn;
+            await UITestHelpers.WaitInitializedAsync(btn);
+
+            var clickObservable = EventObservables.ToObservable<RoutedEventArgs>(
+                h => btn.Click += h, h => btn.Click -= h);
+
+            var clickEvent = await UITestHelpers.AttemptUIActionAsync(clickObservable, () =>
+            {
+                new Robot().Click(Mouse.LeftButton());
+                return Task.CompletedTask;
+            });
+
+            Assert.True(clickEvent.HasValue, "Robot should click the button");
+        });
+    }
+
+    [Theory]
+    [TestPriority(1)]
+    [InlineData(MouseButton.LeftButton)]
+    [InlineData(MouseButton.MiddleButton)]
+    [InlineData(MouseButton.RightButton)]
+    public async Task MouseClickPressesAndReleases(MouseButton mouseButton)
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var pressed = EventObservables.ToObservable<PointerPressedEventArgs>(
+                    h => _window.PointerPressed += h, h => _window.PointerPressed -= h)
+                .Select(e => GetMouseButtonsState(e.GetCurrentPoint(_window).Properties));
+            var released = EventObservables.ToObservable<PointerReleasedEventArgs>(
+                    h => _window.PointerReleased += h, h => _window.PointerReleased -= h)
+                .Select(e => GetMouseButtonsState(e.GetCurrentPoint(_window).Properties));
+            var observation = pressed.Zip(released, (p, r) => (Pressed: p, Released: r));
+
+            var pointerEvents = await UITestHelpers.AttemptUIActionAsync(observation, () =>
+            {
+                new Robot().Click(ClickFor(mouseButton, delay: 10));
+                return Task.CompletedTask;
+            });
+
+            Assert.True(pointerEvents.HasValue, "Robot should press and release on window");
+            var (whenPressed, whenReleased) = pointerEvents.Value;
+            Assert.Equal(SingleMouseButtonPressed(mouseButton), whenPressed);
+            Assert.Equal(NoMouseButtonsPressed, whenReleased);
+        });
+    }
+
+    [Theory]
+    [TestPriority(2)]
+    [InlineData(MouseButton.LeftButton)]
+    [InlineData(MouseButton.RightButton)]
+    [InlineData(MouseButton.MiddleButton)]
+    public async Task MouseDownThenUpSeparately(MouseButton mouseButton)
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var pressed = EventObservables.ToObservable<PointerPressedEventArgs>(
+                    h => _window.PointerPressed += h, h => _window.PointerPressed -= h)
+                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), Time: DateTime.Now));
+            var released = EventObservables.ToObservable<PointerReleasedEventArgs>(
+                    h => _window.PointerReleased += h, h => _window.PointerReleased -= h)
+                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), Time: DateTime.Now));
+            var observation = pressed.Zip(released, (p, r) => (Pressed: p, Released: r));
+
+            var delayBeforeRelease = TimeSpan.FromMilliseconds(100);
+            var pointerEvents = await UITestHelpers.AttemptUIActionAsync(observation, async () =>
+            {
+                var click = ClickFor(mouseButton);
+                new Robot().MouseDown(click);
+                await Task.Delay(delayBeforeRelease);
+                new Robot().MouseUp(click);
+            });
+
+            Assert.True(pointerEvents.HasValue, "Robot should press and release on window");
+            var (whenPressed, whenReleased) = pointerEvents.Value;
+            Assert.Equal(SingleMouseButtonPressed(mouseButton), whenPressed.State);
+            Assert.Equal(NoMouseButtonsPressed, whenReleased.State);
+
+            var observedDelay = whenReleased.Time - whenPressed.Time;
+            Assert.True(observedDelay > delayBeforeRelease, "Should wait before releasing");
+            Assert.True(observedDelay < delayBeforeRelease * 1.5, "Should not have that much overhead time");
+        });
+    }
+
+    [Fact]
+    [TestPriority(3)]
+    public async Task CanScrollVertical()
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var wheelDeltas = EventObservables.ToObservable<PointerWheelEventArgs>(
+                    h => _window.PointerWheelChanged += h, h => _window.PointerWheelChanged -= h)
+                .Select(e => e.Delta);
+
+            var robot = new Robot { AutoDelay = 100 };
+            var deltaEvents = await UITestHelpers.AttemptUIActionListAsync(wheelDeltas, () =>
+            {
+                robot.MouseScroll(1); // scroll down
+                robot.MouseScroll(-1); // then scroll up
+                return Task.CompletedTask;
+            });
+
+            Assert.Equal(2, deltaEvents.Count);
+            Assert.All(deltaEvents, delta => Assert.Equal(0, delta.X));
+            Assert.True(deltaEvents[0].Y < 0, "Should scroll down first");
+            Assert.True(deltaEvents[1].Y > 0, "Should scroll up next");
+        });
+    }
+
+    [Fact]
+    [TestPriority(4)]
+    public async Task CanMoveToPoint()
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var center = ToPixelPoint(_window.Bounds.Center);
+            var screenPoint = _window.PointToScreen(_window.Bounds.Center);
+
+            var pointerMoved = EventObservables.ToObservable<PointerEventArgs>(
+                    h => _window.PointerMoved += h, h => _window.PointerMoved -= h)
+                .Select(e => ToPixelPoint(e.GetPosition(_window)));
+
+            var movedPositions = await UITestHelpers.AttemptUIActionListAsync(pointerMoved, async () =>
+            {
+                new Robot().MouseMove(ToDrawingPoint(screenPoint));
+                await Task.Delay(1000);
+            });
+
+            Assert.NotEmpty(movedPositions);
+            // sometimes it emits two events first with the starting position.
+            Assert.True(movedPositions.Count <= 2, "Should go directly, without emitting too many moved events");
+            Assert.Equal(center, movedPositions[^1]);
+        });
+    }
+
+    [Fact]
+    [TestPriority(5)]
+    public async Task CanMoveLinear()
+    {
+        await UITestHelpers.RunUiTestAsync(_window, async () =>
+        {
+            var pointerMoved = EventObservables.ToObservable<PointerEventArgs>(
+                    h => _window.PointerMoved += h, h => _window.PointerMoved -= h)
+                .Select(e => ToPixelPoint(e.GetPosition(_window)));
+
+            var bottomLeft = ToScreenPoint(_window.Bounds.BottomLeft);
+            var topRight = ToScreenPoint(_window.Bounds.TopRight);
+
+            var duration = TimeSpan.FromMilliseconds(200);
+            var movedEvents = await UITestHelpers.AttemptUIActionListAsync(pointerMoved, () =>
+            {
+                new Robot().MouseMove(bottomLeft); // goto bottom left at start
+                new Robot().LinearMovement(topRight, duration); // then move mouse towards the top right
+                return Task.CompletedTask;
+            });
+
+            Assert.True(movedEvents.Count > 10, "LinearMovement should lead to many PointerMoved events");
+            var xPositions = movedEvents.Skip(2).Select(p => p.X).ToList(); // skip goto at start
+            var yPositions = movedEvents.Skip(2).Select(p => p.Y).ToList(); // skip goto at start
+            Assert.True(xPositions.SequenceEqual(xPositions.OrderBy(x => x)), "Should move left to right");
+            Assert.True(yPositions.SequenceEqual(yPositions.OrderByDescending(y => y)), "Should move bottom to top");
+        });
+    }
+
+    [Fact]
+    [TestPriority(6)]
+    public async Task TimeSpanForLinearMovement()
+    {
+        await UITestHelpers.RunUiTestAsync(_window, () =>
+        {
+            var bottomLeft = ToScreenPoint(_window.Bounds.BottomLeft);
+            var topRight = ToScreenPoint(_window.Bounds.TopRight);
+
+            new Robot().MouseMove(bottomLeft); // goto bottom left at start
+            var duration = TimeSpan.FromMilliseconds(150);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            new Robot().LinearMovement(topRight, duration); // then move mouse towards the top right
+            sw.Stop();
+
+            var actualDuration = sw.Elapsed;
+            var minAcceptable = duration - TimeSpan.FromMilliseconds(5);
+            var maxAcceptable = duration + TimeSpan.FromMilliseconds(50);
+            Assert.True(actualDuration >= minAcceptable, "Should spend approx duration to do the movement");
+            Assert.True(actualDuration < maxAcceptable, "Should not spend too much more time than requested duration");
+
+            return Task.CompletedTask;
+        });
+    }
+}
