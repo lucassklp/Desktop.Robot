@@ -73,6 +73,14 @@ public class MouseTests
             _window.Content = btn;
             await UITestHelpers.WaitInitializedAsync(btn);
 
+            // The button only takes its natural size at the window's top-left, so put the
+            // pointer on it instead of relying on wherever the cursor happens to start
+            // (on a fresh CI display that's the screen center, which misses it).
+            while (btn.Bounds.Width <= 0)
+                await Task.Delay(10);
+            var btnCenter = btn.PointToScreen(new Point(btn.Bounds.Width / 2, btn.Bounds.Height / 2));
+            new Robot().MouseMove(ToDrawingPoint(btnCenter));
+
             var clickObservable = EventObservables.ToObservable<RoutedEventArgs>(
                 h => btn.Click += h, h => btn.Click -= h);
 
@@ -127,10 +135,10 @@ public class MouseTests
         {
             var pressed = EventObservables.ToObservable<PointerPressedEventArgs>(
                     h => _window.PointerPressed += h, h => _window.PointerPressed -= h)
-                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), Time: DateTime.Now));
+                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), e.Timestamp));
             var released = EventObservables.ToObservable<PointerReleasedEventArgs>(
                     h => _window.PointerReleased += h, h => _window.PointerReleased -= h)
-                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), Time: DateTime.Now));
+                .Select(e => (State: GetMouseButtonsState(e.GetCurrentPoint(_window).Properties), e.Timestamp));
             var observation = pressed.Zip(released, (p, r) => (Pressed: p, Released: r));
 
             var delayBeforeRelease = TimeSpan.FromMilliseconds(100);
@@ -147,8 +155,11 @@ public class MouseTests
             Assert.Equal(SingleMouseButtonPressed(mouseButton), whenPressed.State);
             Assert.Equal(NoMouseButtonsPressed, whenReleased.State);
 
-            var observedDelay = whenReleased.Time - whenPressed.Time;
-            Assert.True(observedDelay > delayBeforeRelease, "Should wait before releasing");
+            // Compare the OS's own event timestamps (ms), not the time each event reached
+            // the UI thread: on a slow runner the press can be dispatched late, which made
+            // the delay look shorter than it was. Allow a few ms for timestamp granularity.
+            var observedDelay = TimeSpan.FromMilliseconds(whenReleased.Timestamp - whenPressed.Timestamp);
+            Assert.True(observedDelay >= delayBeforeRelease - TimeSpan.FromMilliseconds(5), "Should wait before releasing");
             Assert.True(observedDelay < delayBeforeRelease * 1.5, "Should not have that much overhead time");
         });
     }
@@ -217,7 +228,10 @@ public class MouseTests
             var bottomLeft = ToScreenPoint(_window.Bounds.BottomLeft);
             var topRight = ToScreenPoint(_window.Bounds.TopRight);
 
-            var duration = TimeSpan.FromMilliseconds(200);
+            // LinearMovement steps every Thread.Sleep(5), but Windows' default timer
+            // resolution (~15.6ms) turns that into ~16ms steps, so 200ms only produced
+            // about a dozen moves there. 500ms (the library default) leaves headroom.
+            var duration = TimeSpan.FromMilliseconds(500);
             var movedEvents = await UITestHelpers.AttemptUIActionListAsync(pointerMoved, () =>
             {
                 new Robot().MouseMove(bottomLeft); // goto bottom left at start

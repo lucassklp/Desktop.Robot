@@ -23,7 +23,7 @@ namespace Desktop.Robot.Linux
         {
             ApplyAutoDelay();
             var metadata = key.GetKeycode();
-            Native.PressKeyCode(metadata.Keycode, false, metadata.ScanCode);
+            Native.PressKeyCode(metadata.Keycode, true, metadata.ScanCode);
         }
 
         public override void KeyDown(char key)
