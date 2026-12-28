@@ -54,20 +54,22 @@ namespace Desktop.Robot
         public void Click(IClick click)
         {
             ApplyAutoDelay();
-            click.ExecuteClick(new MouseContext(GetMousePosition()));
+            click.ExecuteClick(CreateMouseContext());
         }
 
         public void MouseDown(IClick click)
         {
             ApplyAutoDelay();
-            click.ExecuteMouseDown(new MouseContext(GetMousePosition()));
+            click.ExecuteMouseDown(CreateMouseContext());
         }
 
         public void MouseUp(IClick click)
         {
             ApplyAutoDelay();
-            click.ExecuteMouseUp(new MouseContext(GetMousePosition()));
+            click.ExecuteMouseUp(CreateMouseContext());
         }
+
+        protected virtual MouseContext CreateMouseContext() => new MouseContext(GetMousePosition());
 
         public void Delay(int ms)
         {

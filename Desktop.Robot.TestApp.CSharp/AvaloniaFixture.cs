@@ -18,6 +18,10 @@ public sealed class AvaloniaFixture : IDisposable
 
     public AvaloniaFixture()
     {
+        // Set up the robot first: the portal backend shows a permission dialog, which
+        // has to be answered before the fullscreen test window covers the screen.
+        RobotTestApp.Testing.TestRobot.Get();
+
         using var ready = new ManualResetEventSlim(false);
         Window? window = null;
         Exception? startupError = null;
@@ -66,6 +70,42 @@ public sealed class AvaloniaFixture : IDisposable
             throw new InvalidOperationException("Failed to start the Avalonia UI thread", startupError);
 
         Window = window!;
+        WaitUntilFullScreen();
+    }
+
+    // Going fullscreen is asynchronous on a real desktop (the compositor moves and
+    // resizes the window, maybe with an animation): wait until the window covers its
+    // screen and its size has stopped changing, or the first test would compute screen
+    // coordinates from a layout that's about to move.
+    private void WaitUntilFullScreen()
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        (PixelPoint position, Size size) last = default;
+        var stableSince = DateTime.UtcNow;
+        while (DateTime.UtcNow < deadline)
+        {
+            var (current, coversScreen) = Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var screen = Window.Screens.ScreenFromWindow(Window);
+                var scaling = Window.RenderScaling;
+                var size = Window.ClientSize;
+                var covers = screen is not null &&
+                             Math.Abs(size.Width * scaling - screen.Bounds.Width) < 2 &&
+                             Math.Abs(size.Height * scaling - screen.Bounds.Height) < 2;
+                return ((Window.Position, size), covers);
+            }).GetAwaiter().GetResult();
+
+            if (current != last)
+            {
+                last = current;
+                stableSince = DateTime.UtcNow;
+            }
+            else if (coversScreen && DateTime.UtcNow - stableSince > TimeSpan.FromMilliseconds(300))
+            {
+                return;
+            }
+            Thread.Sleep(50);
+        }
     }
 
     public void Dispose()

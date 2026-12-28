@@ -150,7 +150,7 @@ public class KeyboardTests
 
         var didHandleTypingEvent = await UITestHelpers.AttemptUIActionAsync(observation, () =>
         {
-            new Robot().KeyPress(key);
+            TestRobot.Get().KeyPress(key);
             return Task.CompletedTask;
         });
 
@@ -179,12 +179,12 @@ public class KeyboardTests
         });
     }
 
-    private Task RunTextboxTestAsync(string expectedMessage, Action<Robot> robotAction) =>
+    private Task RunTextboxTestAsync(string expectedMessage, Action<IRobot> robotAction) =>
         RunKeyboardTestAsync(async tb =>
         {
             await AsyncUtils.RunOnThreadPoolThenBackAsync(() =>
             {
-                robotAction(new Robot());
+                robotAction(TestRobot.Get());
                 return Task.CompletedTask;
             });
             await PressKeyAndWaitForEventAsync(tb, Key.Esc);
@@ -204,7 +204,7 @@ public class KeyboardTests
         const string message = "hello world";
         await AsyncUtils.RunOnThreadPoolThenBackAsync(() =>
         {
-            new Robot().Type(message);
+            TestRobot.Get().Type(message);
             return Task.CompletedTask;
         });
         await PressKeyAndWaitForEventAsync(tb, Key.Esc);
@@ -227,7 +227,7 @@ public class KeyboardTests
             h => _window.KeyDown += h, h => _window.KeyDown -= h);
         var @event = await UITestHelpers.AttemptUIActionAsync(keyDownObservable, () =>
         {
-            new Robot().KeyPress(key);
+            TestRobot.Get().KeyPress(key);
             return Task.CompletedTask;
         });
 
@@ -235,24 +235,24 @@ public class KeyboardTests
         Assert.Equal(avaloniaKey, @event.Value.Key);
     });
 
-    [Fact]
+    [UsLayoutKeysFact]
     public Task SingleQuotationMark() => RunTextboxTestAsync("'", robot => robot.KeyPress(Key.QuotationMark));
 
-    [Fact]
+    [UsLayoutKeysFact]
     public Task DoubleQuotationMarkWithShift() =>
         RunTextboxTestAsync("\"", robot => robot.CombineKeys(Key.Shift, Key.QuotationMark));
 
-    [Fact]
+    [UsLayoutKeysFact]
     public Task Brackets() => RunTextboxTestAsync("[]", robot =>
     {
         robot.KeyPress(Key.OpenBracket);
         robot.KeyPress(Key.CloseBracket);
     });
 
-    [Fact]
+    [UsLayoutKeysFact]
     public Task ForwardSlash() => RunTextboxTestAsync("/", robot => robot.KeyPress(Key.Slash));
 
-    [Fact]
+    [UsLayoutKeysFact]
     public Task QuestionMark() => RunTextboxTestAsync("?", robot => robot.CombineKeys(Key.Shift, Key.Slash));
 
     // Holding Shift must apply exactly Shift: on Linux Key.Shift used to also press Super
@@ -267,7 +267,7 @@ public class KeyboardTests
             .Where(e => e.Key == AKey.A);
         var @event = await UITestHelpers.AttemptUIActionAsync(keyDownA, () =>
         {
-            new Robot().CombineKeys(Key.Shift, Key.A);
+            TestRobot.Get().CombineKeys(Key.Shift, Key.A);
             return Task.CompletedTask;
         });
 
@@ -276,9 +276,28 @@ public class KeyboardTests
     });
 
     // Characters that need Shift on the current layout (a US layout on the CI runners).
-    [WindowsOnlyFact("KeyPress(char) only presses Shift for uppercase letters on Linux and not at all on macOS yet - see docs/keyboard-layout.md")]
+    [LayoutAwareTypingFact]
     public Task TypesCharactersThatNeedShift() =>
         RunTextboxTestAsync("A?\"!(", robot => robot.Type("A?\"!("));
+
+    // Brazilian ABNT2 characters that sit on their own keys: the cedilla key, ~ and ^ on
+    // AltGr (the plain ones are dead keys), / and ? on the extra ABNT2 key, " on Shift+'.
+    [EvdevLayoutFact("br")]
+    public Task TypesBrazilianLayoutCharacters() =>
+        RunTextboxTestAsync("Laço: ç Ç ~^ /? \"'", robot => robot.Type("Laço: ç Ç ~^ /? \"'"));
+
+    // ã is dead_tilde + a, é is dead_acute + e. The robot sends the right keys (a native
+    // GTK4 window under GNOME receives exactly this text through uinput), but this
+    // Avalonia test app drops the composed characters under XWayland, with or without
+    // IBus, so it can't check them.
+    [Fact(Skip = "The Avalonia test app drops dead-key compositions under XWayland; checked against a GTK4 window instead")]
+    public Task ComposesDeadKeysOnBrazilianLayout() =>
+        RunTextboxTestAsync("Ação, pé, você! ÃÉ", robot => robot.Type("Ação, pé, você! ÃÉ"));
+
+    // Key is a physical position on the uinput/portal backends: the key where US has /
+    // (Key.Slash) is ; on ABNT2.
+    [EvdevLayoutFact("br")]
+    public Task KeysArePhysicalPositions() => RunTextboxTestAsync(";", robot => robot.KeyPress(Key.Slash));
 
     // Todo: Test more testable sets of keycodes
 
@@ -295,7 +314,7 @@ public class KeyboardTests
             h => _window.KeyDown += h, h => _window.KeyDown -= h);
         var @event = await UITestHelpers.AttemptUIActionAsync(keyDownObservable, () =>
         {
-            new Robot().KeyPress(key);
+            TestRobot.Get().KeyPress(key);
             return Task.CompletedTask;
         });
 

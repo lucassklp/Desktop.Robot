@@ -14,6 +14,11 @@
 #                                  (anything setxkbmap accepts; "br abnt2" for a variant).
 #   ./test.sh --current-display    Linux: use your real session instead. Don't touch the
 #                                  mouse or keyboard until it finishes.
+#   ./test.sh --backend uinput     Linux: test the uinput or portal backend (Wayland input) on
+#   ./test.sh --backend portal     your real session; implies --current-display. uinput needs
+#                                  write access to /dev/uinput; portal shows a permission dialog
+#                                  on the first run. The layout is read from GNOME's settings,
+#                                  or set DESKTOP_ROBOT_TEST_LAYOUT=us|br|...
 #   ./test.sh -- <args>            Pass the rest to dotnet test, e.g.
 #                                  ./test.sh -- --filter KeyboardTests -c Release
 set -euo pipefail
@@ -23,17 +28,37 @@ PROJECT=Desktop.Robot.TestApp.CSharp
 
 mode=headless
 layout=""
+backend=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --visible) mode=visible ;;
         --current-display) mode=current ;;
         --layout) layout="${2:?--layout needs a value}"; shift ;;
+        --backend) backend="${2:?--backend needs a value}"; shift ;;
         --) shift; break ;;
         -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (see ./test.sh --help)" >&2; exit 2 ;;
     esac
     shift
 done
+
+if [ -n "$backend" ] && [ "$backend" != x11 ]; then
+    case "$backend" in
+        uinput|portal) ;;
+        *) echo "Unknown backend: $backend (x11, uinput or portal)" >&2; exit 2 ;;
+    esac
+    [ "$(uname -s)" = Linux ] || { echo "--backend is Linux-only" >&2; exit 2; }
+    [ -z "$layout" ] || { echo "--layout only applies to the private X display; change the layout in your session instead" >&2; exit 2; }
+    if [ -z "${DESKTOP_ROBOT_TEST_LAYOUT:-}" ] && command -v gsettings >/dev/null; then
+        # The active GNOME input source: the most recently used one, else the first configured.
+        sources=$(gsettings get org.gnome.desktop.input-sources mru-sources 2>/dev/null || true)
+        case "$sources" in *xkb*) ;; *) sources=$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true) ;; esac
+        DESKTOP_ROBOT_TEST_LAYOUT=$(printf '%s' "$sources" | sed -n "s/^[^']*'xkb', '\([^'+]*\).*/\1/p")
+    fi
+    export DESKTOP_ROBOT_TEST_BACKEND="$backend" DESKTOP_ROBOT_TEST_LAYOUT="${DESKTOP_ROBOT_TEST_LAYOUT:-}"
+    echo "Running tests on your session with the $backend backend (layout: ${DESKTOP_ROBOT_TEST_LAYOUT:-unknown}). Hands off the mouse and keyboard."
+    exec dotnet test "$PROJECT" "$@"
+fi
 
 if [ "$(uname -s)" != "Linux" ] || [ "$mode" = current ]; then
     exec dotnet test "$PROJECT" "$@"

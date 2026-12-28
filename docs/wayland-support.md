@@ -1,9 +1,10 @@
 # Wayland support — research notes and architecture decision
 
-Status: **decided, not yet implemented**. Desktop.Robot's Linux backend today
-only speaks X11 (via the XTest extension, see `Desktop.Robot/Source/x11/`).
+Status: **implemented** (both backends, see [Implementation](#implementation-as-built)
+at the end). Desktop.Robot's Linux backend used to speak only X11 (via the
+XTest extension, see `Desktop.Robot/Source/x11/`), and `new Robot()` still does.
 This doc captures the research behind extending that to Wayland, so the
-reasoning doesn't have to be redone later.
+reasoning doesn't have to be redone later, and what implementing it taught us.
 
 ## Why this matters
 
@@ -196,15 +197,124 @@ today when the session actually is X11; require an explicit choice
 (`new Robot(LinuxInputBackend.Uinput)` / `.Portal`) when the session is
 Wayland, throwing a clear error otherwise rather than guessing.
 
-## Open questions for implementation time
+## Implementation (as built)
 
-- Resolve the sync/async decision for the Portal path.
-- Design the app-ID parameter shape for `Registry` self-registration.
-- Decide where/how a `restore_token` gets persisted (library-owned default
-  location vs. exposed to the consumer).
-- Confirm current libei support status in `xdg-desktop-portal-wlr` (was an
-  open issue as of this research) before promising anything beyond
-  GNOME/KDE for the Portal path.
+```csharp
+using var robot = new Robot(LinuxInputBackend.Uinput);                           // kernel virtual devices
+using var robot = await Robot.CreateAsync(new PortalOptions("com.example.MyApp")); // portal + libei
+var robot = new Robot();                                                          // X11, unchanged
+```
+
+Where the code is:
+
+- `LinuxInputBackend.cs`: the public enum plus `UinputOptions` and `PortalOptions`.
+- `Linux/Evdev/EvdevRobot.cs`: one `AbstractRobot` for both new backends,
+  written against `IEvdevSink`, which sends key, button, absolute motion and
+  wheel events.
+- `Linux/Uinput/UinputSink.cs`: the uinput sink.
+- `Linux/Portal/`: the portal sink. `PortalSession` does the D-Bus handshake
+  through Tmds.DBus.Protocol, `EiSink` runs the libei event loop, and `Libei`
+  holds the P/Invoke.
+- `Clicks/Linux/Common.cs`: routes clicks to the sink when the robot has one
+  (`MouseContext.Evdev`).
+
+### Deviations from the sketch above
+
+- **`new Robot()` stays X11 and doesn't throw under Wayland.** Throwing would
+  break every existing consumer whose X11-through-XWayland setup works well
+  enough today. The new backends are opt-in.
+- **No `Linux.X11.Robot` rename and no `Clicks/Linux/<Backend>/` split.** The
+  two new backends share one robot class over a small sink interface, and the
+  existing click records dispatch on the context. There's less to keep in
+  sync, and nothing public changed.
+
+### Open questions, answered
+
+- **Sync or async for the portal.** It's async:
+  `Robot.CreateAsync(PortalOptions, CancellationToken)`. The constructor
+  throws for `LinuxInputBackend.Portal` and points to `CreateAsync`. After
+  creation the robot is synchronous like the others. `Robot` is `IDisposable`,
+  and disposing it ends the portal session.
+- **App id.** It's a required `PortalOptions(appId)` argument, passed to
+  `org.freedesktop.host.portal.Registry.Register`. **Gotcha:** the portal
+  only accepts the id if an `<appId>.desktop` file is installed. Without one
+  it fails with `App info not found`. Registering is therefore best-effort:
+  on failure the session still works as an app without an id, and approval
+  persistence still works through the restore token (tested on GNOME 51).
+  Ship a `.desktop` file if you want the dialog to show your app's name.
+- **Restore token.** By default it's stored in a library-owned file,
+  `$XDG_STATE_HOME/Desktop.Robot/<appId>.restore-token` (falling back to
+  `~/.local/state`). It's created with mode 0600, because it grants input
+  control without asking. `PortalOptions.RestoreTokenFile` overrides the
+  location, and `null` asks every time. The token is single-use, so it's
+  rewritten after every `Start`.
+- **xdg-desktop-portal-wlr.** Not verified. GNOME is the only portal tested
+  so far. The code checks for RemoteDesktop interface version 2 (which adds
+  `ConnectToEIS`) and fails with a clear message otherwise.
+
+### What the compositor gives us (GNOME 51 / mutter, libei 1.6)
+
+- **Devices.** Three: a relative pointer (pointer, button, scroll), a
+  keyboard, and an absolute pointer (absolute pointer, button, scroll).
+  `EiSink` binds every capability the seat has and waits until a keyboard and
+  a pointer are resumed. It prefers the absolute pointer and falls back to
+  relative motion from the top-left corner.
+- **No text capability.** libei 1.6 can type strings directly, but GNOME 51
+  doesn't offer it, so characters go through the keymap. The keyboard device
+  carries mutter's own XKB keymap, with every configured layout, and the
+  character lookup uses it. The uinput backend never sees the compositor's
+  keymap, so it compiles one from `UinputOptions.Keyboard*`, then
+  `XKB_DEFAULT_*`, then `/etc/X11/xorg.conf.d/00-keyboard.conf`.
+- **Coordinates.** They're in the compositor's logical desktop space, which
+  is also XWayland's root window space at scale 1. The uinput absolute device
+  spans the bounding box of all monitors: on a 1080×1920 + 2560×1440 setup
+  that's XWayland's 3640×1920 root, so `XWaylandScreen.Size()` gives the
+  right range by default. Fractional scaling and XWayland native scaling are
+  not tested yet.
+
+### Things that surprised us (and are handled)
+
+- **Input methods need spacing.** Under GNOME every client feeds keys through
+  IBus, which handles dead-key compositions asynchronously. At zero spacing
+  the composed character is overtaken by the next keys: a GTK4 window
+  received `"Ação,é p,ê vocÃ!"` for `"Ação, pé, você!"`. `EvdevRobot` waits
+  12 ms after each character typed through the keymap (the xdotool default)
+  and 40 ms after a composition. With that, the GTK4 check got the text right
+  5 out of 5 times.
+- **The Avalonia test app drops dead-key compositions** under XWayland, with
+  or without IBus. The robot side is fine, since GTK gets them. That test is
+  skipped, and the other ABNT2 characters are tested directly.
+- **The first wheel event an XWayland client sees is lost.** It only sets the
+  baseline of XI2's smooth-scroll valuator. `CanScrollVertical` scrolls once
+  before measuring. Adding `REL_WHEEL_HI_RES` didn't change it, but the
+  uinput device sends it anyway, as modern mice do.
+- **Going fullscreen is asynchronous on a real desktop.** `AvaloniaFixture`
+  waits for the window to cover its screen and stop moving before the first
+  test.
+- `/dev/uinput` was already writable for the logged-in user on the
+  development machine, through Steam's udev rule
+  (`60-steam-input.rules`, `TAG+="uaccess"`). Elsewhere it needs a rule like
+  the one in the uinput section above.
+
+### Testing it
+
+```bash
+./test.sh --backend uinput    # your real session: hands off mouse and keyboard
+./test.sh --backend portal    # first run shows GNOME's remote-control dialog
+```
+
+`test.sh` reads the active layout from GNOME's input sources (or
+`DESKTOP_ROBOT_TEST_LAYOUT`). On a non-US layout, the tests that press
+punctuation `Key`s are skipped, because `Key` is a physical position there,
+and the ABNT2 tests run instead. Results on GNOME 51, layout br:
+
+| Backend | Passed | Skipped | Failed |
+|---|---|---|---|
+| uinput | 53 | 7 | 0 |
+| portal | 53 | 7 | 0 |
+
+Both backends were also checked typing into a native GTK4 Wayland window,
+which is the case the X11 backend can't reach at all.
 
 ## Sources consulted
 

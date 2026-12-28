@@ -1,9 +1,13 @@
 # Keyboard layouts and modifier keys: research notes and design
 
-Status: **partly fixed, design proposed, one decision open.** The modifier bugs
-listed below as *fixed* are fixed on the `ci/multiplatform-tests` branch. The
-layout-independent text typing and the change to what `Key` means are proposed,
-not implemented. The open decision is at the end ("Decision needed").
+Status: **partly fixed, design proposed, decided for the Wayland backends.**
+The modifier bugs listed below as *fixed* are fixed on the
+`ci/multiplatform-tests` branch. On the new Linux `uinput` and portal backends
+the design is implemented: `Key` is a physical position, and characters are
+looked up in the active layout (see point 4 of the proposed design). On X11,
+Windows and macOS, the layout-independent text typing and the change to what
+`Key` means are still proposals. The open decision for those is at the end
+("Decision needed").
 
 ## Why this matters
 
@@ -146,12 +150,25 @@ state the OS tracks, not flags forced onto other keys.
    - Optionally add a "clear user modifiers while typing" switch, like
      `xdotool`.
    - Stop reusing `ScanCode` as a flags field on Linux.
-4. **Wayland (see [wayland-support.md](wayland-support.md)):** `uinput` only
-   carries physical evdev keycodes and never sees the compositor's layout. So
-   on `uinput`, *keys* are straightforward, but *text* needs a keymap that
-   `uinput` doesn't have (guess it from the environment, or require one).
-   libei/portal hands the client the active keymap, so text works there.
-   Settling the text-vs-key split first makes both Wayland backends simpler.
+4. **Wayland (see [wayland-support.md](wayland-support.md)), implemented:**
+   - `uinput` only carries physical evdev keycodes and never sees the
+     compositor's layout. libei/portal hands the client the active keymap.
+   - On both backends, `Key` is a physical evdev position named after the US
+     layout (`Linux/Evdev/EvdevKeys.cs`). Members that have no key of their
+     own (`Key.Colon`, `Key.Dollar`, ...) are typed as their character.
+   - Characters go through `Linux/Evdev/XkbKeymap.cs`. It's xdotool's lookup
+     minus the remapping: find a key and level in the keymap that produce the
+     keysym, press the modifiers for that level (Shift, AltGr, ...), and fall
+     back to dead key + space or dead key + base letter (`ã` = `dead_tilde`,
+     `a`).
+   - The keymap is the compositor's own on the portal backend. On uinput it's
+     compiled from `UinputOptions`, then `XKB_DEFAULT_*`, then the
+     `localectl` configuration. A character that no key produces throws
+     `ArgumentException`.
+   - libei's text capability would make this layout-free, but GNOME 51
+     doesn't offer it. The code uses it when a compositor does.
+   - Typing waits 12 ms after each character, and 40 ms after a dead-key
+     composition, because IBus otherwise reorders compositions.
 
 ## Testing plan
 
@@ -174,8 +191,15 @@ Windows layouts can be switched on the runner with PowerShell
 Tests added so far:
 
 - `ShiftCombinationAppliesOnlyShift` (all platforms) covers bugs 1 and 2.
-- `TypesCharactersThatNeedShift` (Windows-only for now; skipped elsewhere until
-  bug 5 is fixed) covers bug 4.
+- `TypesCharactersThatNeedShift` (Windows and the Linux uinput/portal
+  backends; skipped on X11 and macOS until bug 5 is fixed) covers bug 4.
+- `TypesBrazilianLayoutCharacters` and `KeysArePhysicalPositions` (uinput or
+  portal backend, layout `br`).
+- `ComposesDeadKeysOnBrazilianLayout` is skipped, because the Avalonia test app
+  drops dead-key compositions. It was checked against a GTK4 window instead.
+- On the uinput/portal backends with a non-US layout, the tests that expect US
+  punctuation from `Key` values (`Brackets`, `ForwardSlash`, ...) are skipped,
+  since that's the intended behavior there.
 
 ## Decision needed
 

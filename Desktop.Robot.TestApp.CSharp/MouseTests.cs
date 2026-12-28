@@ -79,14 +79,14 @@ public class MouseTests
             while (btn.Bounds.Width <= 0)
                 await Task.Delay(10);
             var btnCenter = btn.PointToScreen(new Point(btn.Bounds.Width / 2, btn.Bounds.Height / 2));
-            new Robot().MouseMove(ToDrawingPoint(btnCenter));
+            TestRobot.Get().MouseMove(ToDrawingPoint(btnCenter));
 
             var clickObservable = EventObservables.ToObservable<RoutedEventArgs>(
                 h => btn.Click += h, h => btn.Click -= h);
 
             var clickEvent = await UITestHelpers.AttemptUIActionAsync(clickObservable, () =>
             {
-                new Robot().Click(Mouse.LeftButton());
+                TestRobot.Get().Click(Mouse.LeftButton());
                 return Task.CompletedTask;
             });
 
@@ -113,7 +113,7 @@ public class MouseTests
 
             var pointerEvents = await UITestHelpers.AttemptUIActionAsync(observation, () =>
             {
-                new Robot().Click(ClickFor(mouseButton, delay: 10));
+                TestRobot.Get().Click(ClickFor(mouseButton, delay: 10));
                 return Task.CompletedTask;
             });
 
@@ -145,9 +145,9 @@ public class MouseTests
             var pointerEvents = await UITestHelpers.AttemptUIActionAsync(observation, async () =>
             {
                 var click = ClickFor(mouseButton);
-                new Robot().MouseDown(click);
+                TestRobot.Get().MouseDown(click);
                 await Task.Delay(delayBeforeRelease);
-                new Robot().MouseUp(click);
+                TestRobot.Get().MouseUp(click);
             });
 
             Assert.True(pointerEvents.HasValue, "Robot should press and release on window");
@@ -175,12 +175,25 @@ public class MouseTests
                     h => _window.PointerWheelChanged += h, h => _window.PointerWheelChanged -= h)
                 .Select(e => e.Delta);
 
-            var robot = new Robot { AutoDelay = 100 };
-            var deltaEvents = await UITestHelpers.AttemptUIActionListAsync(wheelDeltas, () =>
+            var robot = TestRobot.Get(autoDelay: 100);
+
+            // Under XWayland (the uinput and portal backends on a real session) the first
+            // wheel event a client sees only sets the baseline of XI2's smooth-scroll
+            // valuator and produces no delta. Scroll once, unobserved, before measuring.
+            await AsyncUtils.RunOnThreadPoolThenBackAsync(() =>
+            {
+                robot.MouseScroll(-1);
+                return Task.CompletedTask;
+            });
+            await Task.Delay(200);
+
+            var deltaEvents = await UITestHelpers.AttemptUIActionListAsync(wheelDeltas, async () =>
             {
                 robot.MouseScroll(1); // scroll down
                 robot.MouseScroll(-1); // then scroll up
-                return Task.CompletedTask;
+                // On a real session the last event goes kernel -> compositor -> XWayland ->
+                // app; give it time to arrive before the collection stops.
+                await Task.Delay(300);
             });
 
             Assert.Equal(2, deltaEvents.Count);
@@ -205,7 +218,7 @@ public class MouseTests
 
             var movedPositions = await UITestHelpers.AttemptUIActionListAsync(pointerMoved, async () =>
             {
-                new Robot().MouseMove(ToDrawingPoint(screenPoint));
+                TestRobot.Get().MouseMove(ToDrawingPoint(screenPoint));
                 await Task.Delay(1000);
             });
 
@@ -235,8 +248,8 @@ public class MouseTests
             var duration = TimeSpan.FromMilliseconds(500);
             var movedEvents = await UITestHelpers.AttemptUIActionListAsync(pointerMoved, () =>
             {
-                new Robot().MouseMove(bottomLeft); // goto bottom left at start
-                new Robot().LinearMovement(topRight, duration); // then move mouse towards the top right
+                TestRobot.Get().MouseMove(bottomLeft); // goto bottom left at start
+                TestRobot.Get().LinearMovement(topRight, duration); // then move mouse towards the top right
                 return Task.CompletedTask;
             });
 
@@ -257,10 +270,10 @@ public class MouseTests
             var bottomLeft = ToScreenPoint(_window.Bounds.BottomLeft);
             var topRight = ToScreenPoint(_window.Bounds.TopRight);
 
-            new Robot().MouseMove(bottomLeft); // goto bottom left at start
+            TestRobot.Get().MouseMove(bottomLeft); // goto bottom left at start
             var duration = TimeSpan.FromMilliseconds(150);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            new Robot().LinearMovement(topRight, duration); // then move mouse towards the top right
+            TestRobot.Get().LinearMovement(topRight, duration); // then move mouse towards the top right
             sw.Stop();
 
             var actualDuration = sw.Elapsed;
