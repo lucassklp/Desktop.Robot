@@ -191,12 +191,11 @@ public class KeyboardTests
             Assert.Equal(expectedMessage, tb.Text);
         });
 
+    // Checks the text only after a following Esc arrives: the KeyDown for A can be
+    // observed before the character itself is inserted (on Windows the character comes
+    // in a separate WM_CHAR message), which made this flaky.
     [Fact]
-    public Task SimpleKeypress() => RunKeyboardTestAsync(async tb =>
-    {
-        await PressKeyAndWaitForEventAsync(tb, Key.A);
-        Assert.Equal("a", tb.Text);
-    });
+    public Task SimpleKeypress() => RunTextboxTestAsync("a", robot => robot.KeyPress(Key.A));
 
     [Fact]
     public Task CanTypeASimpleMessage() => RunKeyboardTestAsync(async tb =>
