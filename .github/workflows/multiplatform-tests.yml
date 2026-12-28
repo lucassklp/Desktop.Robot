@@ -52,7 +52,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++ make libx11-dev libxtst-dev xvfb openbox x11-utils
+          sudo apt-get install -y --no-install-recommends g++ make libx11-dev libxtst-dev xvfb openbox
 
       - name: Build native backend
         if: matrix.native_dir != ''
@@ -78,19 +78,6 @@ jobs:
 
       # ---- Desktop session -------------------------------------------------
 
-      # Xvfb is an X server that renders into memory instead of a monitor; openbox
-      # is a minimal window manager, needed so the test window can go fullscreen
-      # and receive keyboard focus.
-      - name: Start virtual display (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp &
-          echo "DISPLAY=:99" >> "$GITHUB_ENV"
-          for i in $(seq 1 20); do DISPLAY=:99 xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
-          DISPLAY=:99 openbox &
-          sleep 2
-          DISPLAY=:99 xdpyinfo | grep -E 'dimensions|XTEST' || true
-
       # Diagnostics only: synthetic input on macOS needs the Accessibility permission
       # (TCC). Show what the runner image pre-grants so we can tell whether a
       # timeout below means "events were dropped" rather than "the library is broken".
@@ -107,10 +94,15 @@ jobs:
       - name: Build tests
         run: dotnet build Desktop.Robot.TestApp.CSharp --configuration Release
 
+      # test.sh is what you run locally too. On Linux it starts Xvfb (an X server that
+      # renders into memory instead of a monitor) plus openbox (a minimal window manager,
+      # needed so the test window can go fullscreen and receive keyboard focus); on
+      # Windows/macOS it runs dotnet test on the runner's desktop session.
       - name: Run tests
         shell: bash
         run: >
-          dotnet test Desktop.Robot.TestApp.CSharp --configuration Release --no-build
+          ./test.sh --
+          --configuration Release --no-build
           --logger "trx;LogFileName=${{ matrix.name }}.trx"
           --logger "console;verbosity=normal"
           --results-directory test-results

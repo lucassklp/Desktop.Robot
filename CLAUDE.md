@@ -10,11 +10,8 @@ Desktop.Robot is a cross-platform .NET library (Windows/Linux/macOS) that simula
 
 - **Desktop.Robot/** — the library itself, multi-targeted (`netstandard2.1;net8.0;net10.0`).
 - **Example/** — a manual smoke-test console app, references the library via `ProjectReference`. Not automated; run it by hand to sanity-check behavior.
-- **Desktop.Robot.TestApp/** — the original *real* test suite, written in F# using Expecto + Avalonia 0.10.
-- **Desktop.Robot.TestApp.CSharp/** — a C# port of the same test suite (xUnit + Avalonia 12, `net8.0`), added alongside the F# one rather than replacing it. See "Running tests" below — the two aren't identical in how they're invoked.
+- **Desktop.Robot.TestApp.CSharp/** — the real test suite (xUnit + Avalonia 12, `net10.0`). It's a port of the original F#/Expecto suite (`Desktop.Robot.TestApp`, Avalonia 0.10), which was removed: it needed a manual button click to start, so it couldn't run in CI, and it had already drifted from the C# one. See "Running tests" below.
 - **Tests/** (not in the .sln) — legacy manual scratch console app, pulls the library from NuGet (`PackageReference`, pinned to an old published version) rather than the local project. Treat it as unmaintained; prefer `Example/` for manual checks.
-
-Both `Desktop.Robot.TestApp` and `Desktop.Robot.TestApp.CSharp` are listed in `Desktop.Robot.sln` (despite the F# one *not* needing the solution to be opened/run — `dotnet run --project Desktop.Robot.TestApp` works standalone).
 
 ## Build
 
@@ -22,7 +19,7 @@ Both `Desktop.Robot.TestApp` and `Desktop.Robot.TestApp.CSharp` are listed in `D
 dotnet build Desktop.Robot.sln --configuration Release
 ```
 
-CI (`.github/workflows/build-and-test-develop.yml`) runs `dotnet restore` + `dotnet build` on every push. `.github/workflows/multiplatform-tests.yml` additionally rebuilds the native backend from source and runs the C# test suite on a matrix of linux x64/arm64 (under Xvfb + openbox), windows x64/arm64 and macOS arm64/x64; the Windows and macOS jobs are `experimental` (`continue-on-error`) until they pass — the macOS ones can't yet, because Avalonia on macOS needs the UI on the process main thread and `AvaloniaFixture` uses a dedicated thread. Each job uploads the `.os` it built as an artifact (`native-<platform>`), which is how `x11_arm64.os` is produced (no local arm64 toolchain needed). Note GitHub's `branches: '*'` doesn't match branch names containing `/`; the workflows use `'**'`. It sets up both the .NET 8 SDK (`Example`, `Desktop.Robot.TestApp`, and `Desktop.Robot.TestApp.CSharp` all target `net8.0`, required by current Avalonia) and .NET 10 SDK (needed to build `Desktop.Robot`'s `net10.0` target in its `netstandard2.1;net8.0;net10.0` multi-target). `build-test-publish.yml` builds, packs, and pushes to GitHub Packages + nuget.org on every tag push.
+CI (`.github/workflows/build-and-test-develop.yml`) runs `dotnet restore` + `dotnet build` on every push. `.github/workflows/multiplatform-tests.yml` additionally rebuilds the native backend from source and runs the C# test suite on a matrix of linux x64/arm64 (under Xvfb + openbox), windows x64/arm64 and macOS arm64/x64; the Windows and macOS jobs are `experimental` (`continue-on-error`) until they pass — the macOS ones can't yet, because Avalonia on macOS needs the UI on the process main thread and `AvaloniaFixture` uses a dedicated thread. Each job uploads the `.os` it built as an artifact (`native-<platform>`), which is how `x11_arm64.os` is produced (no local arm64 toolchain needed). Note GitHub's `branches: '*'` doesn't match branch names containing `/`; the workflows use `'**'`. It sets up both the .NET 8 SDK (`Example` targets `net8.0`) and .NET 10 SDK (the test project targets `net10.0`, and `Desktop.Robot` multi-targets `netstandard2.1;net8.0;net10.0`). `build-test-publish.yml` builds, packs, and pushes to GitHub Packages + nuget.org on every tag push.
 
 ### Native components (Linux & macOS only)
 
@@ -42,16 +39,21 @@ If you change the native sources, rebuild the corresponding `.os` file and commi
 
 ## Running tests
 
-There are two equivalent real test suites, `Desktop.Robot.TestApp` (F#/Expecto) and `Desktop.Robot.TestApp.CSharp` (C#/xUnit). Both drive `Robot()` to generate real OS-level mouse/keyboard input and check that a real Avalonia window observes it (`PointerPressed`, `KeyDown`, wheel deltas, etc.) — neither is a CI-runnable/headless `dotnet test` project in the usual sense, and **both require an interactive desktop session**; don't touch the mouse/keyboard while either runs.
+`Desktop.Robot.TestApp.CSharp` drives `Robot()` to generate real OS-level mouse/keyboard input and checks that a real Avalonia window observes it (`PointerPressed`, `KeyDown`, wheel deltas, etc.). An `ICollectionFixture` (`AvaloniaFixture`) boots a fullscreen window on a dedicated UI thread for the run. It needs a real display, so run it through `test.sh`, which CI uses too:
 
 ```bash
-dotnet run --project Desktop.Robot.TestApp              # F#/Expecto: click the "Click to start test" button; window turns green/red on pass/fail
-dotnet test Desktop.Robot.TestApp.CSharp                 # C#/xUnit: an ICollectionFixture (AvaloniaFixture) boots a real window on a dedicated UI thread for the run
+./test.sh                     # Linux: own headless X display (Xvfb + openbox); Windows/macOS: current desktop
+./test.sh --visible           # Linux: nested Xephyr window, to watch the run
+./test.sh --layout "br abnt2" # Linux: keyboard layout inside the test display (setxkbmap args)
+./test.sh --current-display   # Linux: your real session; don't touch the mouse/keyboard while it runs
+./test.sh -- --filter KeyboardTests   # anything after -- goes to dotnet test
 ```
 
-Both share the same test plumbing shape (timeouts, "do a robot action and wait for the resulting UI event" helpers): `UITestingUtils.fs` (`attemptUIAction`, `attemptUIActionList`) in the F# version, `Testing/UITestHelpers.cs` (`AttemptUIActionAsync`, `AttemptUIActionListAsync`) in the C# port. Mouse tests must run in a fixed order in both — later ones assume the mouse is already positioned over the test window from earlier ones (F#: Expecto's declared list order; C#: `[TestPriority]` + a custom `ITestCaseOrderer`, since xUnit doesn't guarantee method order by default). Both intentionally skip exhaustive keycode testing (many are broken/behave differently — PrintScreen, NumLock, modifiers): F#'s `ptestList "All KeyCodes"`, C#'s `[Theory(Skip = "...")] AllKeyCodes`.
+On Linux the default needs `Xvfb` and `openbox` (`sudo dnf install xorg-x11-server-Xvfb openbox` on Fedora; `xorg-x11-server-Xephyr` for `--visible`). The private display works from a Wayland session and keeps the tests off your real mouse and keyboard; `--current-display` under Wayland goes through XWayland and its gaps (see docs/wayland-support.md). On Windows/macOS, hands off the mouse/keyboard while it runs.
 
-The C# port targets Avalonia 12 rather than the F# app's Avalonia 0.10; Avalonia's routed events (`PointerPressed`, `Click`, ...) changed from `IObservable<T>` properties to plain CLR events between those versions, so `Testing/EventObservables.cs` bridges them back to `IObservable<T>` via `Observable.FromEventPattern` at each call site.
+Test plumbing lives in `Testing/UITestHelpers.cs` (`AttemptUIActionAsync`/`AttemptUIActionListAsync`: do a robot action and wait, with a timeout, for the resulting UI event). Mouse tests must run in a fixed order — later ones assume the mouse is already over the test window from earlier ones — so they use `[TestPriority]` + a custom `ITestCaseOrderer`, since xUnit doesn't guarantee method order. Exhaustive keycode testing is intentionally skipped (`[Theory(Skip = "...")] AllKeyCodes`: PrintScreen, NumLock, modifiers etc. behave differently). `Testing/PlatformFactAttribute.cs` has `[WindowsOnlyFact]` for behavior only implemented on Windows so far; it reports as skipped, not passed, elsewhere.
+
+Avalonia 12's routed events (`PointerPressed`, `Click`, ...) are plain CLR events (they were `IObservable<T>` properties in the Avalonia 0.10 the F# suite used), so `Testing/EventObservables.cs` bridges them to `IObservable<T>` via `Observable.FromEventPattern` at each call site.
 
 ## Architecture
 
