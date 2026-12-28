@@ -11,7 +11,7 @@ namespace Desktop.Robot.Linux
     {
         public override Point GetMousePosition()
         {
-            var pos = Marshal.PtrToStringAnsi(getMousePosition());
+            var pos = Marshal.PtrToStringAnsi(Native.GetMousePosition());
             var coords = pos.Split("x")
                 .Select(x => Convert.ToInt32(x))
                 .ToArray();
@@ -23,50 +23,50 @@ namespace Desktop.Robot.Linux
         {
             ApplyAutoDelay();
             var metadata = key.GetKeycode();
-            pressKeyCode(metadata.Keycode, false, metadata.ScanCode);
+            Native.PressKeyCode(metadata.Keycode, true, metadata.ScanCode);
         }
 
         public override void KeyDown(char key)
         {
             ApplyAutoDelay();
             var flags = char.IsUpper(key) ? (1 << 0) : 0;
-            pressKey(key, true, flags);
+            Native.PressKey(key, true, flags);
         }
 
         public override void KeyPress(Key key)
         {
             ApplyAutoDelay();
             var metadata = key.GetKeycode();
-            pressKeyCode(metadata.Keycode, true, metadata.ScanCode);
-            pressKeyCode(metadata.Keycode, false, metadata.ScanCode);
+            Native.PressKeyCode(metadata.Keycode, true, metadata.ScanCode);
+            Native.PressKeyCode(metadata.Keycode, false, metadata.ScanCode);
         }
 
         public override void KeyPress(char key)
         {
             ApplyAutoDelay();
             var flags = char.IsUpper(key) ? (1 << 0) : 0;
-            pressKey(key, true, flags);
-            pressKey(key, false, flags);
+            Native.PressKey(key, true, flags);
+            Native.PressKey(key, false, flags);
         }
 
         public override void KeyUp(Key key)
         {
             ApplyAutoDelay();
             var metadata = key.GetKeycode();
-            pressKeyCode(metadata.Keycode, false, metadata.ScanCode);
+            Native.PressKeyCode(metadata.Keycode, false, metadata.ScanCode);
         }
 
         public override void KeyUp(char key)
         {
             ApplyAutoDelay();
             var flags = char.IsUpper(key) ? (1 << 0) : 0;
-            pressKey(key, false, flags);
+            Native.PressKey(key, false, flags);
         }
 
         public override void MouseMove(int x, int y)
         {
             ApplyAutoDelay();
-            moveMouse(x, y);
+            Native.MoveMouse(x, y);
         }
 
 
@@ -96,39 +96,20 @@ namespace Desktop.Robot.Linux
             {
                 if (value < 0)
                 {
-                    click(true, Common.DOWN_BUTTON);
+                    Native.Click(true, Common.DOWN_BUTTON);
                     Thread.Sleep(duration);
-                    click(false, Common.DOWN_BUTTON);
+                    Native.Click(false, Common.DOWN_BUTTON);
                     value++;
                 }
                 else
                 {
-                    click(true, Common.UP_BUTTON);
+                    Native.Click(true, Common.UP_BUTTON);
                     Thread.Sleep(duration);
-                    click(false, Common.UP_BUTTON);
+                    Native.Click(false, Common.UP_BUTTON);
                     value--;
                 }
             }
             while (value != 0);
         }
-
-
-        [DllImport("./x11.os", EntryPoint = "moveMouse")]
-        private static extern IntPtr moveMouse(int x, int y);
-
-        [DllImport("./x11.os", EntryPoint = "click")]
-        private static extern IntPtr click(bool down, int button);
-
-
-        [DllImport("./x11.os", EntryPoint = "getMousePosition")]
-        private static extern IntPtr getMousePosition();
-
-
-        [DllImport("./x11.os", EntryPoint = "pressKey")]
-        private static extern IntPtr pressKey(char c, bool down, int flags);
-
-
-        [DllImport("./x11.os", EntryPoint = "pressKeyCode")]
-        private static extern IntPtr pressKeyCode(int code, bool down, int flags);
 	}
 }

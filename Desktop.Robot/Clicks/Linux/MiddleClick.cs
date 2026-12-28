@@ -6,12 +6,12 @@
 
         public void ExecuteMouseDown(MouseContext context)
         {
-            Common.Click(true, Common.CENTER_BUTTON);
+            Common.Click(context, true, Common.CENTER_BUTTON);
         }
 
         public void ExecuteMouseUp(MouseContext context)
         {
-            Common.Click(false, Common.CENTER_BUTTON);
+            Common.Click(context, false, Common.CENTER_BUTTON);
         }
     }
 }

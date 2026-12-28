@@ -301,7 +301,7 @@ namespace Desktop.Robot
 
         [Keycode(Platform = "OSX", Keycode = 0x38)]
         [Keycode(Platform = "Windows", Keycode = 0xA0, ScanCode = 0xAA)]
-        [Keycode(Platform = "Linux", ScanCode = 0xffe1)]
+        [Keycode(Platform = "Linux", Keycode = 0xffe1)]
         Shift,
 
         [Keycode(Platform = "OSX", Keycode = 0x3A)]
