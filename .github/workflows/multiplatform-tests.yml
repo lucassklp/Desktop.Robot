@@ -1,0 +1,121 @@
+name: Multi-platform tests
+
+# Builds the native backend from source on each OS/CPU combination and runs the
+# C# UI test suite (Desktop.Robot.TestApp.CSharp) against it, on a real (or, on
+# Linux, virtual) desktop. The freshly compiled .os overwrites the committed one
+# in the workspace before `dotnet test`, so the tests exercise the current source.
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # Platforms whose CI desktop session isn't proven to accept synthetic input yet
+    # (Windows foreground rules, macOS Accessibility/TCC permission) don't fail the run.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64,     os: ubuntu-24.04,     native_dir: x11,     native: x11.os,       experimental: false }
+          - { name: linux-arm64,   os: ubuntu-24.04-arm, native_dir: x11,     native: x11_arm64.os, experimental: false }
+          - { name: windows-x64,   os: windows-2025,     native_dir: '',      native: '',           experimental: true }
+          - { name: windows-arm64, os: windows-11-arm,   native_dir: '',      native: '',           experimental: true }
+          - { name: macos-arm64,   os: macos-15,         native_dir: osx_arm, native: osx_arm.os,   experimental: true }
+          - { name: macos-x64,     os: macos-15-intel,   native_dir: osx,     native: osx.os,       experimental: true }
+
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # ---- Native backend --------------------------------------------------
+
+      - name: Install X11 build deps and virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ make libx11-dev libxtst-dev xvfb openbox x11-utils
+
+      - name: Build native backend
+        if: matrix.native_dir != ''
+        run: make -C Desktop.Robot/Source/${{ matrix.native_dir }}
+
+      - name: Inspect native binary
+        if: matrix.native != ''
+        run: |
+          file Desktop.Robot/${{ matrix.native }}
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "Highest glibc symbol versions required:"
+            objdump -T Desktop.Robot/${{ matrix.native }} | grep -o 'GLIBC[A-Z_]*_[0-9.]*' | sort -uV | tail -5
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.native != ''
+        with:
+          name: native-${{ matrix.name }}
+          path: Desktop.Robot/${{ matrix.native }}
+
+      # ---- Desktop session -------------------------------------------------
+
+      # Xvfb is an X server that renders into memory instead of a monitor; openbox
+      # is a minimal window manager, needed so the test window can go fullscreen
+      # and receive keyboard focus.
+      - name: Start virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          for i in $(seq 1 20); do DISPLAY=:99 xdpyinfo >/dev/null 2>&1 && break; sleep 0.5; done
+          DISPLAY=:99 openbox &
+          sleep 2
+          DISPLAY=:99 xdpyinfo | grep -E 'dimensions|XTEST' || true
+
+      # Diagnostics only: synthetic input on macOS needs the Accessibility permission
+      # (TCC). Show what the runner image pre-grants so we can tell whether a
+      # timeout below means "events were dropped" rather than "the library is broken".
+      - name: Show TCC permissions (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          csrutil status || true
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, service, auth_value FROM access WHERE service IN ('kTCCServiceAccessibility','kTCCServicePostEvent');" || true
+
+      # ---- Tests -----------------------------------------------------------
+
+      - name: Build tests
+        run: dotnet build Desktop.Robot.TestApp.CSharp --configuration Release
+
+      - name: Run tests
+        shell: bash
+        run: >
+          dotnet test Desktop.Robot.TestApp.CSharp --configuration Release --no-build
+          --logger "trx;LogFileName=${{ matrix.name }}.trx"
+          --logger "console;verbosity=normal"
+          --results-directory test-results
+          --blame-hang-timeout 10m --blame-hang-dump-type none
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.name }}
+          path: test-results
+          if-no-files-found: ignore

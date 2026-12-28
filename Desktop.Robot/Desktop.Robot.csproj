@@ -40,6 +40,11 @@
       <PackagePath>build\</PackagePath>
       <Pack>true</Pack>
     </None>
+    <None Include="x11_arm64.os" Condition="Exists('x11_arm64.os')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <PackagePath>build\</PackagePath>
+      <Pack>true</Pack>
+    </None>
     <None Include="Desktop.Robot.targets">
       <PackagePath>build\</PackagePath>
       <Pack>true</Pack>

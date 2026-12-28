@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace Desktop.Robot.Clicks.Linux
 {
     static class Common
@@ -10,7 +8,6 @@ namespace Desktop.Robot.Clicks.Linux
         internal const int UP_BUTTON = 4;
         internal const int DOWN_BUTTON = 5;
 
-        [DllImport("./x11.os", EntryPoint = "click")]
-        internal static extern void Click(bool down, int button);
+        internal static void Click(bool down, int button) => global::Desktop.Robot.Linux.Native.Click(down, button);
     }
 }
