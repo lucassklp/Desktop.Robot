@@ -65,6 +65,9 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             echo "Highest glibc symbol versions required:"
             objdump -T Desktop.Robot/${{ matrix.native }} | grep -o 'GLIBC[A-Z_]*_[0-9.]*' | sort -uV | tail -5
+          else
+            echo "Minimum macOS version:"
+            otool -l Desktop.Robot/${{ matrix.native }} | grep -A4 LC_BUILD_VERSION | grep -E 'minos|sdk'
           fi
 
       - uses: actions/upload-artifact@v4
